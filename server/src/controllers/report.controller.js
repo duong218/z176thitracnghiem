@@ -131,4 +131,13 @@ export const reportController = {
       data,
     });
   }),
+
+  // Lấy chi tiết mã đề và bài làm của thí sinh theo Result ID
+  getDetailedResultById: asyncHandler(async (req, res) => {
+    const data = await reportService.getDetailedResultById(req.params.resultId);
+    res.json({
+      success: true,
+      data,
+    });
+  }),
 };

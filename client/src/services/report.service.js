@@ -131,3 +131,10 @@ export const fetchMyResults = async () => {
   });
   return res.data;
 };
+
+export const fetchDetailedResultById = async (resultId) => {
+  const res = await apiRequest(`/reports/results/${resultId}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.data;
+};

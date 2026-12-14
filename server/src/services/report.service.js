@@ -590,6 +590,133 @@ export const reportService = {
       results,
     };
   },
+
+  // Lấy chi tiết mã đề và từng câu hỏi/đáp án thí sinh đã chọn theo Result ID (dành cho Leader/Admin)
+  async getDetailedResultById(resultId) {
+    const cleanId = String(resultId || '').trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)) {
+      const err = new Error('ID kết quả không hợp lệ');
+      err.statusCode = 400;
+      err.code = 'INVALID_RESULT_ID';
+      throw err;
+    }
+
+    const headerRes = await query(
+      `SELECT r.id AS resultId, r.exam_attempt_id AS attemptId, r.score, r.correct_count AS correctCount,
+              r.total_questions AS totalQuestions, r.passed,
+              ea.submitted_at AS submittedAt,
+              emp.fullname AS employeeName, emp.employee_code AS employeeCode,
+              d.name AS departmentName,
+              e.title AS examTitle,
+              xcode.code AS examCode
+       FROM results r
+       JOIN exam_attempts ea ON r.exam_attempt_id = ea.id
+       JOIN exam_candidates ec ON ea.exam_candidate_id = ec.id
+       JOIN employees emp ON ec.employee_id = emp.id
+       JOIN departments d ON ISNULL(ea.department_id, emp.department_id) = d.id
+       JOIN exams e ON ec.exam_id = e.id
+       LEFT JOIN exam_codes xcode ON ec.exam_code_id = xcode.id
+       WHERE r.id = @resultId`,
+      { resultId: cleanId }
+    );
+
+    const header = headerRes.recordset[0];
+    if (!header) {
+      const err = new Error('Không tìm thấy kết quả thi');
+      err.statusCode = 404;
+      err.code = 'RESULT_NOT_FOUND';
+      throw err;
+    }
+
+    const attemptId = header.attemptId;
+
+    const [snapshotRes, aqaRes, candAnsRes, candSelRes] = await Promise.all([
+      query(
+        `SELECT aq.id AS aqId, aq.question_id AS questionId, aq.order_index AS orderIndex,
+                q.content, q.answer_type AS answerType
+         FROM attempt_questions aq
+         JOIN questions q ON aq.question_id = q.id
+         WHERE aq.exam_attempt_id = @attemptId
+         ORDER BY aq.order_index ASC`,
+        { attemptId }
+      ),
+      query(
+        `SELECT aqa.attempt_question_id AS aqId, a.id AS answerId, a.content, a.is_correct AS isCorrect
+         FROM attempt_question_answers aqa
+         JOIN attempt_questions aq ON aqa.attempt_question_id = aq.id
+         JOIN answers a ON aqa.answer_id = a.id
+         WHERE aq.exam_attempt_id = @attemptId
+         ORDER BY aqa.order_index ASC`,
+        { attemptId }
+      ),
+      query(
+        `SELECT id, question_id AS questionId, is_correct AS isCorrect
+         FROM candidate_answers
+         WHERE exam_attempt_id = @attemptId`,
+        { attemptId }
+      ),
+      query(
+        `SELECT ca.question_id AS questionId, cas.answer_id AS answerId
+         FROM candidate_answer_selections cas
+         JOIN candidate_answers ca ON cas.candidate_answer_id = ca.id
+         WHERE ca.exam_attempt_id = @attemptId`,
+        { attemptId }
+      ),
+    ]);
+
+    const optionsByAq = new Map();
+    for (const row of aqaRes.recordset) {
+      const key = String(row.aqId);
+      const list = optionsByAq.get(key) ?? [];
+      list.push(row);
+      optionsByAq.set(key, list);
+    }
+
+    const candAnsByQid = new Map(candAnsRes.recordset.map((ca) => [String(ca.questionId), ca]));
+    const selectedByQid = new Map();
+    for (const row of candSelRes.recordset) {
+      const key = String(row.questionId);
+      const set = selectedByQid.get(key) ?? new Set();
+      set.add(String(row.answerId));
+      selectedByQid.set(key, set);
+    }
+
+    const questions = snapshotRes.recordset.map((s) => {
+      const qid = String(s.questionId);
+      const candAns = candAnsByQid.get(qid);
+      const selectedSet = selectedByQid.get(qid) ?? new Set();
+      const opts = optionsByAq.get(String(s.aqId)) ?? [];
+
+      return {
+        questionId: qid,
+        orderIndex: s.orderIndex,
+        content: s.content,
+        answerType: s.answerType,
+        isCorrect: candAns ? Boolean(candAns.isCorrect) : false,
+        options: opts.map((a) => ({
+          id: String(a.answerId),
+          content: a.content,
+          isCorrect: Boolean(a.isCorrect),
+          isSelected: selectedSet.has(String(a.answerId)),
+        })),
+      };
+    });
+
+    return {
+      resultId: String(header.resultId),
+      examCode: header.examCode || 'N/A',
+      examTitle: header.examTitle || '',
+      employeeName: header.employeeName || '',
+      employeeCode: header.employeeCode || null,
+      departmentName: header.departmentName || '',
+      score: Number(header.score),
+      correctCount: header.correctCount,
+      totalQuestions: header.totalQuestions,
+      passed: Boolean(header.passed),
+      submittedAt: header.submittedAt,
+      questions,
+    };
+  },
 };
 
 export const absentPipeline = () => [];

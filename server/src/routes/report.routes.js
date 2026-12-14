@@ -26,6 +26,7 @@ router.get('/topics', reportController.getTopicOptions);
 router.get('/exams', reportController.getExamOptions);
 router.get('/by-exam', reportController.getResultsByExam);
 router.get('/results', reportController.getDetailedResults);
+router.get('/results/:resultId', reportController.getDetailedResultById);
 router.get('/export', reportController.exportDetailedResultsExcel);
 router.get('/export-by-exam', reportController.exportResultsByExamExcel);
 
